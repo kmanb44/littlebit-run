@@ -1,5 +1,14 @@
 # littlebit-gguf
 
+> **About this repository.** This builds on [GeniusDevam/littlebit-gguf](https://github.com/GeniusDevam/littlebit-gguf) (MIT) and adds tooling that makes it easy to use:
+>
+> - **`littlebit-run`**: a zero-config command. `littlebit-run <model.gguf | checkpoint dir | Hugging Face id>` builds the patched llama.cpp on first use, detects LittleBit vs. standard GGUF, converts raw LittleBit checkpoints, and starts a terminal chat or, with `--ui`, a browser chat. Unsupported files get a plain-language explanation instead of a stack trace.
+> - **A desktop app for Windows**: `python build_app.py` produces `LittleBit.exe`, a double-click app with a model picker. It needs no Python or compiler on the user's PC.
+> - **`littlebit-run train`**: quantization-aware training of Qwen3-0.6B into a real LittleBit-2 model on your own NVIDIA GPU. This adds an optimizer-offload mode so it fits on 8 GB cards.
+> - Windows fixes: Q4_K/Q6_K embeddings in the converter, long-path checkout, and memory-mapped token cache handling.
+>
+> See [docs/RUNNER.md](docs/RUNNER.md). Everything below is the original project's documentation.
+
 Run and measure **sub-1-bit research models in llama.cpp**, using the 1-bit `Q1_0` tensor type llama.cpp already ships instead of writing new kernels. LittleBit and LittleBit-2 models work today. Support for NanoQuant models and mixture-of-experts models is the next revision.
 
 It is a tool for running published sub-1-bit checkpoints and for comparing them fairly with normal quantization. With today's methods, a sub-1-bit model is not the best use of a given file size: see [When is sub-1-bit worth it?](#when-is-sub-1-bit-worth-it).

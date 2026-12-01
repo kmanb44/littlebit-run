@@ -58,7 +58,11 @@ def dense_type(name: str, width: int, requested: Q) -> Q:
 
 
 def k_quantizer(qtype: Q, binary_dir: Path) -> Callable[..., int]:
-    lib_path = binary_dir / "libggml-base.so"
+    names = ("libggml-base.so", "ggml-base.dll", "libggml-base.dylib")
+    lib_path = next(
+        (binary_dir / n for n in names if (binary_dir / n).is_file()),
+        binary_dir / names[0],
+    )
     try:
         lib = ctypes.CDLL(str(lib_path))
     except OSError as exc:

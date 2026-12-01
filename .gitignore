@@ -9,3 +9,5 @@ models/
 *.safetensors
 *.gguf
 bench-results/
+dist/
+.venv-train/

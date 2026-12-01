@@ -1,3 +1,4 @@
+import gc
 import gzip
 import json
 import shutil
@@ -123,8 +124,20 @@ def token_cache(
         ) as temp:
             pending = Path(temp) / "tokens.pt"
             shutil.copyfile(source, pending)
-            tokens = read(pending)
+            # Move before reading: the read memory-maps the file, and Windows cannot
+            # rename (or delete) a mapped file.
             pending.replace(destination)
+        problem = None
+        try:
+            tokens = read(destination)
+        except ValueError as error:
+            problem = str(error)
+        if problem is not None:
+            # the failed read's traceback held the mapping; it is gone once the except
+            # block ends, and collecting makes sure Windows lets the file be deleted
+            gc.collect()
+            destination.unlink()
+            raise ValueError(problem)
         print(f"Reused token cache from {source}", flush=True)
         return tokens
     if not destination.exists():

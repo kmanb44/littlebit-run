@@ -124,6 +124,7 @@ class Trainer:
         total_steps: int,
         grad_accum: int,
         ranks: Ranks | None = None,
+        offload_optimizer: bool = False,
     ) -> None:
         self.ranks = Ranks(student.device) if ranks is None else ranks
         if grad_accum % self.ranks.size:
@@ -141,10 +142,27 @@ class Trainer:
         self.parameters = {
             name: p for name, p in student.named_parameters() if p.requires_grad
         }
-        self.optim = torch.optim.Adam(
-            list(self.parameters.values()), lr=learning_rate, foreach=False
-        )
         self.mixed_precision = student.device.type == "cuda"
+        # Optimizer offload keeps Adam's moments and fp32 master weights in pinned host
+        # memory and runs the update on the CPU. It frees about 2 GB of GPU memory for
+        # Qwen3-0.6B, which lets the run fit on 8 GB cards. The update is the same fp32
+        # Adam; checkpoints are interchangeable with non-offloaded runs.
+        self.offload = offload_optimizer and self.mixed_precision
+        if self.offload and self.ranks.size > 1:
+            raise ValueError("--offload-optimizer supports a single process only")
+        if self.offload:
+            self.masters = [
+                p.detach().to("cpu").pin_memory().requires_grad_(True)
+                for p in self.parameters.values()
+            ]
+            self.grad_buffers = [torch.empty_like(m).pin_memory() for m in self.masters]
+            self.optim = torch.optim.Adam(self.masters, lr=learning_rate, fused=True)
+            # The loss scaler unscales the GPU gradients through this stateless stand-in.
+            self.scale_optim = torch.optim.SGD(list(self.parameters.values()), lr=0.0)
+        else:
+            self.optim = torch.optim.Adam(
+                list(self.parameters.values()), lr=learning_rate, foreach=False
+            )
         self.scaler = torch.amp.GradScaler("cuda", enabled=self.mixed_precision)
         self.step = 0
         self.check_first_step = self.ranks.size > 1
@@ -196,7 +214,7 @@ class Trainer:
         norms = torch.zeros(3, dtype=torch.float64, device=device)
         if self.ranks.rank == 0:
             reduced = [p.grad for p in parameters]
-            self.optim.zero_grad(set_to_none=True)
+            self.zero_grad()
             devices = [device] if device.type == "cuda" else []
             with torch.random.fork_rng(devices=devices):
                 self.accumulate(batches, logit_chunk, range(self.grad_accum))
@@ -246,7 +264,7 @@ class Trainer:
             self.optim.param_groups[0]["lr"] = self.recipe.lr_at(
                 self.step, self.total_steps, self.learning_rate, WARMUP
             )
-        self.optim.zero_grad(set_to_none=True)
+        self.zero_grad()
         rows = range(self.ranks.rank, self.grad_accum, self.ranks.size)
         terms = self.accumulate(batches, logit_chunk, rows).to(self.ranks.device)
         total_loss = total_kl = total_mse = 0.0
@@ -260,13 +278,19 @@ class Trainer:
         self.ranks.sum_all([p.grad for p in self.parameters.values()])
         if self.check_first_step:
             self.compare_gradients(batches, logit_chunk)
-        self.scaler.unscale_(self.optim)
-        torch.nn.utils.clip_grad_norm_(
+        self.scaler.unscale_(self.scale_optim if self.offload else self.optim)
+        norm = torch.nn.utils.clip_grad_norm_(
             list(self.parameters.values()),
             1.0,
             error_if_nonfinite=not self.mixed_precision,
         )
-        self.scaler.step(self.optim)
+        if self.offload:
+            # The scaler skips a step exactly when an unscaled gradient is not finite,
+            # which is when the total norm is not finite.
+            if math.isfinite(norm.item()):
+                self.offloaded_step()
+        else:
+            self.scaler.step(self.optim)
         scale = self.scaler.get_scale()
         self.scaler.update()
         if self.scaler.get_scale() < scale:
@@ -274,12 +298,30 @@ class Trainer:
                 f"Step {self.step + 1}: fp16 overflow, reduced loss scale", flush=True
             )
         self.step += 1
-        self.optim.zero_grad(set_to_none=True)
+        self.zero_grad()
         return (
             total_loss / self.grad_accum,
             total_kl / self.grad_accum,
             total_mse / self.grad_accum,
         )
+
+    def zero_grad(self) -> None:
+        self.optim.zero_grad(set_to_none=True)
+        if self.offload:
+            self.scale_optim.zero_grad(set_to_none=True)
+
+    @torch.no_grad()
+    def offloaded_step(self) -> None:
+        gpu = list(self.parameters.values())
+        for p, master, buffer in zip(gpu, self.masters, self.grad_buffers, strict=True):
+            buffer.copy_(p.grad, non_blocking=True)
+            master.grad = buffer
+        torch.cuda.synchronize(self.student.device)
+        self.optim.step()
+        for p, master in zip(gpu, self.masters, strict=True):
+            p.copy_(master, non_blocking=True)
+            master.grad = None
+        torch.cuda.synchronize(self.student.device)
 
     def synchronize(self) -> None:
         """Copy rank 0's complete training state to the other ranks."""
@@ -359,6 +401,11 @@ class Trainer:
         with torch.no_grad():
             for name, p in self.parameters.items():
                 p.copy_(state["parameters"][name])
+            if self.offload:
+                for master, p in zip(
+                    self.masters, self.parameters.values(), strict=True
+                ):
+                    master.copy_(p)
         self.optim.load_state_dict(state["optimizer"])
         self.scaler.load_state_dict(state["scaler"])
         self.set_rng(state["rng"], state["cuda_rng"])
@@ -540,6 +587,10 @@ def train(args: argparse.Namespace, ranks: Ranks) -> None:
         teacher, upstream, resume=args.resume is not None or ranks.rank > 0
     )
     teacher.to(dtype=torch.float32 if args.cpu else torch.float16)
+    if not args.cpu:
+        # Loading and initialization leave ~1.7 GB of cached blocks; release them before the
+        # optimizer state is allocated so the run fits on 8 GB cards.
+        torch.cuda.empty_cache()
     student_use_cache = student.config.use_cache
     trainer = Trainer(
         student,
@@ -549,6 +600,7 @@ def train(args: argparse.Namespace, ranks: Ranks) -> None:
         total_steps=total_steps,
         grad_accum=args.grad_accum,
         ranks=ranks,
+        offload_optimizer=args.offload_optimizer,
     )
     if args.resume and ranks.rank == 0:
         trainer.restore(args.resume, signature)
@@ -575,6 +627,10 @@ def train(args: argparse.Namespace, ranks: Ranks) -> None:
             trainer.save(output / "resume.pt", signature)
             print(f"Saved resume.pt at step {trainer.step}", flush=True)
         score = perplexity(student, progress_ids, args.seq_len, args.logit_chunk, ranks)
+        if not args.cpu:
+            # the evaluation's cached blocks would otherwise push 8 GB cards into
+            # (very slow) shared system memory for the rest of the run
+            torch.cuda.empty_cache()
         print(
             json.dumps(
                 {
@@ -701,6 +757,11 @@ def main() -> None:
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--log-every", type=int, default=10)
     parser.add_argument("--cpu", action="store_true")
+    parser.add_argument(
+        "--offload-optimizer",
+        action="store_true",
+        help="keep Adam state in host memory (fits 8 GB GPUs; single process only)",
+    )
     parser.add_argument(
         "--tiny", action="store_true", help="use a random, offline model and corpus"
     )
