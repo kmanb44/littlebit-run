@@ -21,8 +21,16 @@ case "$PROFILE" in
     *) echo "unknown PROFILE $PROFILE (l4|t4|a100)" >&2; exit 1 ;;
 esac
 
+# Pick the newest Deep Learning VM family with CUDA 12.x on Ubuntu 22.04, or set IMAGE_FAMILY.
+if [ -z "${IMAGE_FAMILY:-}" ]; then
+    IMAGE_FAMILY=$(gcloud compute images list --project=deeplearning-platform-release --no-standard-images \
+        --filter="family~^common-cu12.*ubuntu-2204" --format="value(family)" | sort -u | tail -1)
+fi
+[ -n "$IMAGE_FAMILY" ] || { echo "No CUDA image family found; list with: gcloud compute images list --project=deeplearning-platform-release --no-standard-images" >&2; exit 1; }
+echo "Using image family: $IMAGE_FAMILY"
+
 args=(--project="$PROJECT" --zone="$ZONE" --machine-type="$machine" "${accel[@]}"
-      --image-family=common-cu129-ubuntu-2204-nvidia-570 --image-project=deeplearning-platform-release
+      --image-family="$IMAGE_FAMILY" --image-project=deeplearning-platform-release
       --boot-disk-size="${disk}GB" --boot-disk-type=pd-ssd
       --maintenance-policy=TERMINATE --metadata=install-nvidia-driver=True)
 if [ "$SPOT" = 1 ]; then args+=(--provisioning-model=SPOT --instance-termination-action=STOP); fi
