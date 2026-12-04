@@ -15,7 +15,11 @@ nvidia-smi || { echo "No GPU driver yet; wait a minute after first boot and retr
 
 [ -d "$DIR" ] || git clone --recurse-submodules "$REPO_URL" "$DIR"
 cd "$DIR"
-python3 -m venv .venv
+# Pinned deps (transformers 5.x, pyarrow 26) need Python >=3.11; Ubuntu 22.04 ships 3.10.
+command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+rm -rf .venv
+uv venv --seed --python 3.12 .venv
 . .venv/bin/activate
 pip install -U pip
 pip install torch --index-url https://download.pytorch.org/whl/cu126
