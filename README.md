@@ -59,7 +59,7 @@ The other half of the story is the layers LittleBit leaves alone. The reference 
 | Design and format notes | Done. See [design](docs/DESIGN.md) and [format](docs/FORMAT.md). |
 | Converter and embedding fallbacks | Done for F16, Q8_0, Q4_K and Q6_K requests, including tied embeddings. |
 | llama.cpp CPU patch | Done for Llama, Qwen2 and Qwen3 with projection inputs divisible by 128. |
-| GGUF format version 2 and opt-in GPU build switches | Version 2 (unpadded `lb_v`) is done and tested on CPU. The GPU switches are untested here. |
+| GGUF format version 2 and GPU build switches | Version 2 (unpadded `lb_v`) is done and tested on CPU. The GPU switches are untested here. |
 | Fast tests, published checkpoint checks and CPU benchmarks | Done. Published checks cover Qwen2.5 and Qwen3 at both bit rates. |
 | Qwen3-0.6B 1.0 bpw under the original float limits | Failing under the original limits. The published test uses limits based on measured cache and activation rounding for this checkpoint. |
 | Architecture coverage and upstream integration | Partial. More architectures and backends remain outside the CPU milestone. The local patch is required. |
@@ -81,9 +81,9 @@ python -m pytest
 
 Set `LITTLEBIT_BUILD_DIR` to an absolute path to put build output on another drive. Set `LITTLEBIT_JOBS` to change the build's two-job default. `LITTLEBIT_NATIVE=OFF` disables CPU-native tuning.
 
-### GPU builds (opt-in, untested here)
+### GPU builds (untested here)
 
-The default build is CPU-only. `LITTLEBIT_CUDA=ON`, `LITTLEBIT_METAL=ON` and `LITTLEBIT_VULKAN=ON` turn on the matching llama.cpp backend, for example `LITTLEBIT_CUDA=ON bash scripts/build.sh`. **No GPU build has been tested by this project.** The development machine has no NVIDIA GPU, so these switches only pass the standard `GGML_CUDA`, `GGML_METAL` and `GGML_VULKAN` options to llama.cpp. For GPU results, see the CUDA runs that luben93 made with this tree: [speed on an RTX A1000](https://github.com/luben93/littlebit-llamacpp/blob/5ca825f6f71e5c690cd2dc4326ff615d73667cda/results/geniusdevam/bench-cuda.tsv) and [12-window perplexity](https://github.com/luben93/littlebit-llamacpp/blob/5ca825f6f71e5c690cd2dc4326ff615d73667cda/results/geniusdevam/ppl-8853f81-cuda-f16-12chunks.txt) (20.8654, built with `-DGGML_CUDA=ON` at revision 2) and [the issue thread](https://github.com/GeniusDevam/littlebit-gguf/issues/1).
+`scripts/build.sh` builds for the CPU only by default. `littlebit-run` instead turns on Metal on Apple Silicon, or CUDA when `nvcc` is on PATH; set `LITTLEBIT_CUDA=OFF` before its first build to stay on the CPU. `LITTLEBIT_CUDA=ON`, `LITTLEBIT_METAL=ON` and `LITTLEBIT_VULKAN=ON` turn on the matching llama.cpp backend, for example `LITTLEBIT_CUDA=ON bash scripts/build.sh`. **No GPU build has been tested by this project.** The development machine has no NVIDIA GPU, so these switches only pass the standard `GGML_CUDA`, `GGML_METAL` and `GGML_VULKAN` options to llama.cpp. For GPU results, see the CUDA runs that luben93 made with this tree: [speed on an RTX A1000](https://github.com/luben93/littlebit-llamacpp/blob/5ca825f6f71e5c690cd2dc4326ff615d73667cda/results/geniusdevam/bench-cuda.tsv) and [12-window perplexity](https://github.com/luben93/littlebit-llamacpp/blob/5ca825f6f71e5c690cd2dc4326ff615d73667cda/results/geniusdevam/ppl-8853f81-cuda-f16-12chunks.txt) (20.8654, built with `-DGGML_CUDA=ON` at revision 2) and [the issue thread](https://github.com/GeniusDevam/littlebit-gguf/issues/1).
 
 ## Convert and run
 

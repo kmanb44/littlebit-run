@@ -402,7 +402,7 @@ def main(argv: list[str]) -> int:
     p.add_argument(
         "--fresh",
         action="store_true",
-        help="discard an unfinished run with the same name and start over",
+        help="delete any run with the same name, finished or not, including its GGUF, and start over",
     )
     p.add_argument(
         "--status", action="store_true", help="show the run's progress and exit"

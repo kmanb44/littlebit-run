@@ -47,7 +47,7 @@ littlebit-run DaddyDevam/littlebit-qwen3-0.6b --ui     # same, in a browser chat
 
 ## Behaviour
 
-- **First run builds the runtime.** If `build/bin/llama-cli` / `llama-server` are missing or lack the LittleBit loader, it runs `scripts/build.sh` and then builds `llama-server`. On Windows it finds Visual Studio's `vcvars64.bat` through `vswhere`, uses Git Bash, installs `ninja` into `.venv` when needed, and enables `core.longpaths` for the llama.cpp checkout. It turns on Metal on Apple Silicon and CUDA when `nvcc` is on PATH. Otherwise it builds for the CPU.
+- **First run builds the runtime.** If `build/bin/llama-cli` / `llama-server` are missing or lack the LittleBit loader, it runs `scripts/build.sh` and then builds `llama-server`. On Windows it finds Visual Studio's `vcvars64.bat` through `vswhere`, uses Git Bash, installs `ninja` into `.venv` when needed, and enables `core.longpaths` for the llama.cpp checkout. It turns on Metal on Apple Silicon and CUDA when `nvcc` is on PATH. Otherwise it builds for the CPU. GPU builds are [untested by this project](../README.md#gpu-builds-untested-here); set `LITTLEBIT_CUDA=OFF` before the first build to get a CPU build on any machine.
 - **Patch check.** The runtime counts as patched only when `llama.dll` / `libllama.*` contains `littlebit.format_version`.
 - **Defaults.** Context is `min(trained, 4096)` and threads are half the logical CPUs. `-ngl 99` is passed only when a GPU backend was built. The model's chat template is used through llama.cpp's jinja engine.
 - **`--ui`** starts `llama-server` and serves `littlebit_ui/index.html`, because `build.sh` turns off llama.cpp's embedded web UI. It picks the next free port if 8080 is busy and opens the browser once the server is listening.
